@@ -2,7 +2,7 @@
 
 My [Pi Roam](https://pi.dev) plugins.
 
-- [autocompact](plugins/autocompact): compacts 1M-token models at 40% of their context window
+- [autocompact](plugins/autocompact): compacts 1M-token models at a percentage you choose (40% by default)
 
 ## Install
 

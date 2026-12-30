@@ -5,19 +5,34 @@ import {
 	reportError,
 	until,
 	withCancel,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ModelProvider, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
-import { HarnessSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
-import { type ModelWindow, type ProviderModels, runSettings } from "./overrides.ts";
+import { againWhen, HarnessPlugins, HarnessSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { AutocompactKind } from "./contract.ts";
+import { finishJobFirst } from "./finish-job.ts";
+import { type ModelWindow, modelOverrides, type ProviderModels } from "./overrides.ts";
 import { autocompactPlugin } from "./plugin.ts";
 
 export default defineFacet((host) => {
 	contribute(host, autocompactPlugin.id("worker"), (self) => {
 		const models = self.writable<ProviderModels>(new Map());
+		// None while the setting is disabled at the session's place: Pi's own compaction then.
+		const percent = self.writable<number | undefined>(undefined);
+		const overrides = self.derive([models, percent], ([now, at]) =>
+			at === undefined ? {} : modelOverrides(now, at),
+		);
 		self.contribute(
 			HarnessSettings,
-			self.derive([models], ([now]) => runSettings(now)),
+			self.derive([overrides], ([now]) => ({ compaction: { modelOverrides: now } })),
 		);
+		self.contribute(HarnessPlugins, [finishJobFirst((model) => Object.hasOwn(overrides.value, model))]);
+		thingHarness(self, AutocompactKind, (things) => {
+			const nearest = things.at(-1);
+			const use = nearest === undefined ? undefined : withTicks(nearest.ref, "use");
+			percent.set(use?.percent.value);
+			return use === undefined ? {} : { again: againWhen([use.percent], (now) => now) };
+		});
 		const follow = (provider: ProviderId, rows: readonly ModelWindow[]) =>
 			models.set(new Map(models.value).set(provider, rows));
 		thingHarness(self, ModelProvider, (providers) => {
