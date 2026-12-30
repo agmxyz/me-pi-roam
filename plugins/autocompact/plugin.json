@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "agmxyz.autocompact",
+	"version": "0.1.0",
+	"title": "Autocompact",
+	"description": "Compacts every model with a context window of 1M tokens or more at 40% of its window; smaller models keep Pi Roam's default.",
+	"requires": ["pi.harness", "pi.providers"]
+}
