@@ -49,7 +49,7 @@ An agent, never the writer, that checks one commit against its ticket and the re
 _Avoid_: Approver
 
 **Green**:
-Said of a commit on which every check a person has required for the repo has passed and no pipeline has failed. The forge's own "success" is not enough.
+Said of a commit on which no check has failed or is still running, and every check expected for the repo has passed. The forge's own "success" is not enough.
 _Avoid_: Approved, reviewed, passing
 
 **Landing**:

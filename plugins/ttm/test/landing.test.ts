@@ -8,7 +8,7 @@ let behind: boolean;
 let own: boolean;
 let answer: Answer;
 let busy: boolean;
-let checksNamed: string[];
+let expected: string[] | undefined;
 let now: number;
 let calls: string[];
 let onMerge: () => void;
@@ -30,7 +30,7 @@ beforeEach(() => {
 	own = false;
 	answer = "open";
 	busy = false;
-	checksNamed = ["test"];
+	expected = ["test"];
 	now = 1_000;
 	calls = [];
 	onMerge = () => {
@@ -52,6 +52,7 @@ beforeEach(() => {
 		reviewed: "a",
 		review: "fine",
 		approved: "",
+		accepted: [],
 		request: "",
 		asks: 1,
 		updating: "",
@@ -81,14 +82,14 @@ async function run(steps = 1) {
 	for (let i = 0; i < steps; i++) {
 		const world: World = {
 			forge,
-			settings: { checks: checksNamed, sensitive: [".github/**"] },
+			settings: expected && { checks: expected, sensitive: [".github/**"] },
 			now,
 			busy,
 			save: async (next) => {
 				landing = next;
 			},
-			ask: async (_landing, _pull, sensitive) => {
-				calls.push(`ask ${sensitive.join()}`);
+			ask: async (_landing, { missing }, sensitive) => {
+				calls.push(`ask ${[...missing, ...sensitive].join()}`);
 				return "request";
 			},
 			answer: async () => answer,
@@ -106,24 +107,17 @@ it("asks for a ready pull request, naming its sensitive files, and merges the ap
 	assert.deepEqual(calls, ["ask .github/workflows/ci.yml", "merge a"]);
 });
 
-for (const [what, now] of [
-	["no check at all", []],
-	["a skipped check", [{ name: "test", result: "skipped" }]],
-	["a pending check", [{ name: "test", result: "pending" }]],
-	[
-		"one of two runs of the check pending",
-		[
+it("waits for every running check, also one nobody expects", async () => {
+	for (const name of ["test", "eslint"]) {
+		checks = [
 			{ name: "test", result: "passed" },
-			{ name: "test", result: "pending" },
-		],
-	],
-] as const) {
-	it(`does not take ${what} for green`, async () => {
-		checks = [...now];
-		assert.equal((await run(3)).state, "checking");
-		assert.deepEqual(calls, []);
-	});
-}
+			{ name, result: "pending" },
+		];
+		now += 60 * 60_000;
+		assert.equal((await run()).reason, `Waiting for ${name}`);
+	}
+	assert.deepEqual(calls, []);
+});
 
 it("stops on a failed check that nobody named", async () => {
 	checks.push({ name: "eslint", result: "failed" });
@@ -131,15 +125,46 @@ it("stops on a failed check that nobody named", async () => {
 	assert.equal(landing.state, "stopped");
 });
 
-it("stops when a named check never appears", async () => {
-	checks = [];
-	await run();
-	now += 31 * 60_000;
-	assert.match((await run()).reason, /never ran: test/);
+it("gives an expected check five minutes to appear, then asks with a warning", async () => {
+	checks = [{ name: "lint", result: "passed" }];
+	assert.equal((await run()).reason, "Waiting for test to start");
+	now += 4 * 60_000;
+	assert.equal((await run()).state, "checking");
+	now += 2 * 60_000;
+	assert.equal((await run()).state, "asking");
+	assert.deepEqual(calls, ["ask test,.github/workflows/ci.yml"]);
 });
 
-it("merges nothing for a desk without required checks", async () => {
-	checksNamed = [];
+it("asks at once about a skipped check", async () => {
+	checks = [{ name: "test", result: "skipped" }];
+	assert.equal((await run()).state, "asking");
+	assert.match(calls[0]!, /^ask test,/);
+});
+
+it("warns that no check ran in a repo that expects none", async () => {
+	expected = [];
+	checks = [];
+	await run();
+	now += 6 * 60_000;
+	assert.equal((await run()).state, "asking");
+	assert.match(calls[0]!, /^ask any check at all,/);
+});
+
+it("asks again when its own update leaves a check missing that had passed", async () => {
+	await run();
+	answer = "approved";
+	behind = true;
+	await run(2);
+	pull = { ...pull, head: "a2" };
+	behind = false;
+	own = true;
+	checks = [{ name: "test", result: "skipped" }];
+	assert.equal((await run()).state, "asking");
+	assert.ok(!calls.includes("merge a2"));
+});
+
+it("merges nothing for a desk that is gone", async () => {
+	expected = undefined;
 	assert.equal((await run()).state, "stopped");
 });
 

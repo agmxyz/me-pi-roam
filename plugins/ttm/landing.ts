@@ -1,6 +1,6 @@
 // One pull request's way to its merge. `step` makes every move; the server only stores, asks and tells.
 import { matchesGlob } from "node:path";
-import { int, obj, SessionId, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, int, obj, SessionId, type Static, str } from "@earendil-works/pi-roam/v1";
 import { DeskId, type Settings } from "./contract.ts";
 
 export type Pull = {
@@ -15,6 +15,9 @@ export type Pull = {
 	readonly base: string;
 };
 export type Check = { readonly name: string; readonly result: "passed" | "failed" | "pending" | "skipped" };
+
+/** The checks that passed, and the expected ones that did not run. */
+export type Checks = { readonly passed: readonly string[]; readonly missing: readonly string[] };
 
 export type Forge = {
 	pull(pr: number): Promise<Pull>;
@@ -49,13 +52,15 @@ export const Landing = obj({
 	reviewed: str(),
 	review: str(),
 	approved: str(),
+	/** The missing checks the last card warned about: an approval covers these and no others. */
+	accepted: arr(str()),
 	request: str(),
 	/** How often a person was asked: a new request needs a new key. */
 	asks: int(),
 	/** The commit ttm asked the forge to update, and when. */
 	updating: str(),
 	updatingAt: int(),
-	/** Since when the head's named checks are missing. */
+	/** Since when the head's expected checks are missing. */
 	missingSince: int(),
 	/** A message for the session not sent yet, and its number. */
 	tell: str(),
@@ -67,18 +72,22 @@ export type Answer = "open" | "approved" | "declined" | "expired" | "closed" | "
 
 export type World = {
 	readonly forge: Forge;
-	readonly settings: Settings;
+	/** None once the desk is gone. */
+	readonly settings: Settings | undefined;
 	readonly now: number;
 	/** Whether another landing of the repo is asking or merging. */
 	readonly busy: boolean;
 	/** Raises the approval; the same `asks` raises the same one. */
-	ask(landing: Landing, pull: Pull, sensitive: readonly string[]): Promise<string>;
+	ask(landing: Landing, checks: Checks, sensitive: readonly string[]): Promise<string>;
 	answer(request: string): Promise<Answer>;
 	/** Stores `next` before a step that can't be taken back. */
 	save(next: Landing): Promise<void>;
 };
 
-const MISSING_MS = 30 * 60_000;
+/** How long a check may take to appear: CI does not start at once. */
+const MISSING_MS = 5 * 60_000;
+/** What is missing where no check is expected and none ran. */
+const ANY_CHECK = "any check at all";
 const UPDATE_RETRY_MS = 2 * 60_000;
 
 export const active = ({ state }: Landing) => state === "checking" || state === "asking" || state === "merging";
@@ -124,13 +133,16 @@ export function step(landing: Landing, world: World): Promise<Landing> {
 const waiting = (landing: Landing, reason: string): Landing =>
 	landing.reason === reason ? landing : { ...landing, reason };
 
+const names = (checks: readonly Check[], result: Check["result"]) => [
+	...new Set(checks.filter((check) => check.result === result).map(({ name }) => name)),
+];
+
 async function checking(from: Landing, world: World): Promise<Landing> {
 	const { forge, now, settings } = world;
 	const pull = await forge.pull(from.pr);
 	const end = ended(from, pull);
 	if (end !== undefined) return end;
-	// Also a desk that was deleted: nothing named would count as green.
-	if (settings.checks.length === 0) return stop(from, "its merge desk names no required checks.");
+	if (settings === undefined) return stop(from, "its merge desk is gone.");
 	let landing = from;
 	if (pull.head !== from.head) {
 		const own = from.updating === from.head && (await forge.isUpdate(pull.head, from.head, from.base));
@@ -162,7 +174,7 @@ async function checking(from: Landing, world: World): Promise<Landing> {
 		return updating;
 	}
 	const checks = await forge.checks(landing.head);
-	const failed = [...new Set(checks.filter(({ result }) => result === "failed").map(({ name }) => name))];
+	const failed = names(checks, "failed");
 	if (failed.length > 0) {
 		return stop(landing, `these checks failed: ${failed.join(", ")}. Fix them, then hand it over again.`);
 	}
@@ -178,32 +190,32 @@ async function checking(from: Landing, world: World): Promise<Landing> {
 			),
 		};
 	}
-	const unmet = settings.checks.filter((name) => {
-		const named = checks.filter((check) => check.name === name);
-		return named.length === 0 || named.some(({ result }) => result !== "passed");
-	});
-	if (unmet.length > 0) {
-		const missing = unmet.filter(
-			(name) => !checks.some((check) => check.name === name && check.result !== "skipped"),
-		);
-		if (missing.length === 0) return waiting({ ...landing, missingSince: 0 }, `Waiting for ${unmet.join(", ")}`);
+	const pending = names(checks, "pending");
+	if (pending.length > 0) return waiting({ ...landing, missingSince: 0 }, `Waiting for ${pending.join(", ")}`);
+	const passed = names(checks, "passed");
+	const missing = settings.checks.filter((name) => !passed.includes(name));
+	if (missing.length === 0 && passed.length === 0) missing.push(ANY_CHECK);
+	// A skipped check has settled; one that is not there may still appear.
+	if (missing.some((name) => !checks.some((check) => check.name === name))) {
 		const since = landing.missingSince === 0 ? now : landing.missingSince;
-		if (now - since > MISSING_MS) return stop(landing, `these checks never ran: ${missing.join(", ")}.`);
-		return waiting(
-			since === landing.missingSince ? landing : { ...landing, missingSince: since },
-			`Waiting for ${unmet.join(", ")}`,
-		);
+		if (now - since < MISSING_MS) {
+			return waiting(
+				since === landing.missingSince ? landing : { ...landing, missingSince: since },
+				`Waiting for ${missing.join(", ")} to start`,
+			);
+		}
 	}
 	if (world.busy) return waiting(landing, "Waiting for another pull request of this repo");
-	if (landing.approved === landing.head) return { ...landing, state: "merging", reason: "" };
+	if (landing.approved === landing.head && missing.every((name) => landing.accepted.includes(name)))
+		return { ...landing, state: "merging", reason: "" };
 	const files = await forge.files(landing.pr);
 	const sensitive = files.filter((file) => settings.sensitive.some((pattern) => matchesGlob(file, pattern)));
-	const asked = { ...landing, title: pull.title, url: pull.url };
+	const asked = { ...landing, title: pull.title, url: pull.url, accepted: missing };
 	return {
 		...asked,
 		state: "asking",
 		reason: "Waiting for approval",
-		request: await world.ask(asked, pull, sensitive),
+		request: await world.ask(asked, { passed, missing }, sensitive),
 	};
 }
 

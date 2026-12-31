@@ -16,7 +16,7 @@ export default defineFacet((_host, self) => {
 const read = () =>
 	defineTool({
 		name: "read",
-		description: `Reads a merge desk: its repo, required checks and landings (${DESK_FROM}).`,
+		description: `Reads a merge desk: its repo, expected checks and landings (${DESK_FROM}).`,
 		replay: "safe",
 		parameters: obj({ desk: DeskId }),
 		structuredOutputSchema: obj({ repo: str(), checks: arr(str()), landings: arr(LandingView) }),

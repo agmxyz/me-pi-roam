@@ -68,7 +68,7 @@ export function DeskSettings({ held, readOnly }: ThingSettingsProps<typeof DeskK
 			<Text>{repo}</Text>
 			<Fields draft={shown} onDraft={edit === undefined ? undefined : setDraft} />
 			{draft !== undefined && (
-				<Button disabled={action.pending || settingsOf(draft).checks.length === 0} onClick={save}>
+				<Button disabled={action.pending} onClick={save}>
 					{t("save")}
 				</Button>
 			)}
@@ -88,7 +88,7 @@ export function DeskMake({ onState, prefill }: MakeProps<MakeInput>) {
 	});
 	useMakeState(onState, () => {
 		const settings = settingsOf(draft);
-		const complete = /^[\w.-]+\/[\w.-]+$/.test(repo) && settings.checks.length > 0;
+		const complete = /^[\w.-]+\/[\w.-]+$/.test(repo);
 		return complete ? { kind: "ready", input: { repo, settings } } : { kind: "missing", line: t("incomplete") };
 	}, [repo, draft, t]);
 	return (

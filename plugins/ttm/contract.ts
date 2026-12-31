@@ -14,11 +14,11 @@ import {
 import { messages } from "./messages.ts";
 import { ttmPlugin } from "./plugin.ts";
 
-/** What counts as green, and what a card warns about. A desk that is gone reads as one without checks. */
+/** The checks a card warns about when they did not run, and the files it warns about when they changed. */
 export const Settings = obj({ checks: arr(str()), sensitive: arr(str()) });
 export type Settings = Static<typeof Settings>;
 const Line = str({ min: 1, max: 300 });
-const SettingsInput = obj({ checks: arr(Line, { min: 1, max: 50 }), sensitive: arr(Line, { max: 50 }) });
+const SettingsInput = obj({ checks: arr(Line, { max: 50 }), sensitive: arr(Line, { max: 50 }) });
 
 export const Repo = str({ pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max: 200 });
 export const PullNumber = int({ min: 1 });
@@ -30,7 +30,7 @@ export type LandingView = Static<typeof LandingView>;
 
 export const DeskView = ttmPlugin.view("landings");
 
-/** Merges one repo's pull requests. Its settings decide what is green, so only people make one or change it. */
+/** Merges one repo's pull requests. Its settings decide what a person is warned about, so only people make one or change it. */
 export const DeskKind = ttmPlugin.thing("desk", {
 	version: 1,
 	make: { atLeast: admin, for: "people" },
@@ -72,19 +72,21 @@ export const MergeApproval = ttmPlugin.request("merge", {
 		url: str(),
 		base: str(),
 		head: str(),
-		checks: arr(str()),
+		passed: arr(str()),
+		missing: arr(str()),
 		review: str(),
 		sensitive: arr(str()),
 	}),
 	answer: obj({ approve: bool() }),
 	answeredBy: { atLeast: admin },
 	title: messages.message("requestTitle"),
-	describe: ({ repo, pr, title, url, base, head, checks, review, sensitive }) =>
+	describe: ({ repo, pr, title, url, base, head, passed, missing, review, sensitive }) =>
 		[
 			`${repo} #${pr}: ${title}`,
 			url,
 			`Merge ${head.slice(0, 12)} into ${base}`,
-			`Passed: ${checks.join(", ")}`,
+			`Passed: ${passed.join(", ") || "none"}`,
+			...(missing.length === 0 ? [] : [`WARNING, did not run: ${missing.join(", ")}`]),
 			`Review: ${review}`,
 			...(sensitive.length === 0 ? [] : [`WARNING, sensitive files changed: ${sensitive.join(", ")}`]),
 		].join("\n"),

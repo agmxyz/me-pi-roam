@@ -7,14 +7,16 @@ This version merges GitHub pull requests. GitLab, tickets and specs come later; 
 ## Set up
 
 1. Sign in to `gh` on the machine that runs Pi Roam, with a login that may merge.
-2. In the repo's project, make a **Merge desk**: the repo, the checks that must pass by the names GitHub shows, and the files a card should warn about (`.github/**`).
+2. In the repo's project, make a **Merge desk**: the repo, the checks you expect to run by the names GitHub shows (none, if it has no CI), and the files a card should warn about (`.github/**`).
 3. Tell a session in that project: "merge #12 when it's ready".
 
 ## What happens
 
 The session hands the pull request over and starts a subagent to review it. ttm adds the latest base, waits for the checks, asks you, and merges the commit you approved. If the base moved since, ttm adds it and waits for the checks again, but doesn't ask again. Any other new commit needs a new review and a new approval.
 
-It stops, and tells the session why, on a failed check (also one you didn't name), a check that doesn't run within 30 minutes, findings, a conflict, a draft, a fork, a changed base, or a merge that GitHub refuses. After you decline, only you can have it ask again, on the desk.
+If a check you expect hasn't started after five minutes, or no check ran at all, the card says so and you decide.
+
+It stops, and tells the session why, on a failed check (also one you didn't list), findings, a conflict, a draft, a fork, a changed base, or a merge that GitHub refuses. After you decline, only you can have it ask again, on the desk.
 
 The merge method is the first that the repo allows of squash, merge and rebase.
 

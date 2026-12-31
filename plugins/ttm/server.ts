@@ -23,7 +23,7 @@ import {
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { DeskId, DeskKind, MergeApproval, Settings } from "./contract.ts";
 import { github } from "./github.ts";
-import { type Answer, active, type Landing, step } from "./landing.ts";
+import { type Answer, active, type Checks, type Landing, step } from "./landing.ts";
 import { ttmPlugin } from "./plugin.ts";
 import { Store, serveStore } from "./store.ts";
 
@@ -37,7 +37,7 @@ const SettingsOf = ttmPlugin.thingValue(DeskKind, "settings", {
 const DeskSettings = ttmPlugin.local("desk-settings", {
 	version: 1,
 	params: { desk: DeskId },
-	members: { settings: Settings },
+	members: { repo: str(), settings: Settings },
 });
 /** The variable is for tests. */
 const POLL_MS = Number(process.env.TTM_POLL_MS ?? 10_000);
@@ -48,7 +48,10 @@ const viewOf = ({ pr, title, url, state, reason, head }: Landing) => ({ pr, titl
 export default defineFacet((host, self) => {
 	serveRequestTypes(self, [MergeApproval]);
 	serveStore(host);
-	host.serve(DeskSettings, ({ desk }, self) => ({ settings: SettingsOf.at(self, desk).value }));
+	host.serve(DeskSettings, ({ desk }, self) => ({
+		repo: RepoOf.at(self, desk).value,
+		settings: SettingsOf.at(self, desk).value,
+	}));
 
 	thingServer(host, DeskKind, {
 		values: [RepoOf, SettingsOf],
@@ -97,6 +100,7 @@ export default defineFacet((host, self) => {
 						reviewed: same ? old.reviewed : "",
 						review: same ? old.review : "",
 						approved: "",
+						accepted: [],
 						request: "",
 						asks: (old?.asks ?? 0) + 1,
 						updating: "",
@@ -171,7 +175,7 @@ export default defineFacet((host, self) => {
 		const askAsServer = async (
 			landing: Landing,
 			sensitive: readonly string[],
-			checks: string[],
+			{ passed, missing }: Checks,
 			root: Ctx<PiRoamPrincipal>,
 		) =>
 			(
@@ -187,7 +191,8 @@ export default defineFacet((host, self) => {
 							url: landing.url,
 							base: landing.base,
 							head: landing.head,
-							checks,
+							passed: [...passed],
+							missing: [...missing],
 							review: landing.review,
 							sensitive: [...sensitive],
 						},
@@ -206,14 +211,15 @@ export default defineFacet((host, self) => {
 				version += 1;
 			};
 			await runtime.value.host.root(async (root) => {
-				const { settings } = await root.get(DeskSettings, { desk: row.landing.desk });
+				const { repo, settings } = await root.get(DeskSettings, { desk: row.landing.desk });
 				const next = await step(row.landing, {
 					forge: github(row.landing.repo),
-					settings: settings.value,
+					// A desk that is gone reads as empty.
+					settings: repo.value === "" ? undefined : settings.value,
 					now: Date.now(),
 					busy,
 					save,
-					ask: (landing, _pull, sensitive) => askAsServer(landing, sensitive, settings.value.checks, root),
+					ask: (landing, checks, sensitive) => askAsServer(landing, sensitive, checks, root),
 					answer: async (request): Promise<Answer> => {
 						const { value } = (await root.get(RequestOutcomeOf, { request: request as RequestId })).outcome;
 						if (value.kind === "open") return "open";
