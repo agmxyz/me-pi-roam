@@ -1,32 +1,8 @@
-import { spawn } from "node:child_process";
 import type { Check, Forge, Pull } from "./landing.ts";
+import { run } from "./run.ts";
 
-const TIMEOUT_MS = 60_000;
-
-/**
- * Runs `gh` with the login shell's PATH after the server's own: an app started from Finder has no Homebrew on its PATH.
- */
-function gh(args: readonly string[]): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const script = 'PATH="$1:$PATH"; export PATH; shift; exec gh "$@"';
-		const child = spawn(process.env.SHELL ?? "/bin/sh", ["-lc", script, "gh", process.env.PATH ?? "", ...args], {
-			stdio: ["ignore", "pipe", "pipe"],
-			timeout: TIMEOUT_MS,
-			killSignal: "SIGKILL",
-		});
-		const out: Buffer[] = [];
-		const err: Buffer[] = [];
-		child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-		child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-		child.on("error", reject);
-		child.on("close", (code) => {
-			if (code === 0) resolve(Buffer.concat(out).toString());
-			else reject(new Error(Buffer.concat(err).toString().trim().slice(0, 1000) || `gh ended with ${code}`));
-		});
-	});
-}
-
-const api = async <T>(path: string, ...args: string[]) => JSON.parse(await gh(["api", path, ...args])) as T;
+const api = async <T>(path: string, ...args: string[]) =>
+	JSON.parse(await run("gh", ["api", "--hostname", "github.com", path, ...args])) as T;
 const pages = <T>(path: string) => api<T[]>(path, "--paginate", "--slurp");
 
 type RestPull = {

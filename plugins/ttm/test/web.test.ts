@@ -27,7 +27,7 @@ before(async () => {
 		const input = { folder: ids.folder(dir) };
 		home = (await makeWorkspace(things, Project, { workspace: pi, name: "Home", input, by }, ctx)).workspace;
 		const settings = { checks: ["test"], sensitive: [] };
-		const made = { workspace: home, name: "Our desk", input: { repo: "o/r", settings }, by };
+		const made = { workspace: home, name: "Our desk", input: { repo: "github.com/o/r", settings }, by };
 		desk = (await makeThing(things, DeskKind, made, ctx)).thing;
 	}, context);
 });

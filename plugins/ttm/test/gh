@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const file = process.env.TTM_FAKE_GH;
 const repo = JSON.parse(readFileSync(file, "utf8"));
-const [, path, ...args] = process.argv.slice(2);
+const [, , , path, ...args] = process.argv.slice(2);
 const print = (value) => console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
 const field = (name) => args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
 const { head } = repo;

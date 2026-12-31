@@ -9,7 +9,7 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
-import type { DeskKind, Settings } from "./contract.ts";
+import { type DeskKind, REPO, type Settings } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 export const DESK_READ = ["repo", "settings", "landings"] as const;
@@ -88,8 +88,14 @@ export function DeskMake({ onState, prefill }: MakeProps<MakeInput>) {
 	});
 	useMakeState(onState, () => {
 		const settings = settingsOf(draft);
-		const complete = /^[\w.-]+\/[\w.-]+$/.test(repo);
-		return complete ? { kind: "ready", input: { repo, settings } } : { kind: "missing", line: t("incomplete") };
+		const address = repo
+			.trim()
+			.replace(/^https:\/\//, "")
+			.replace(/(\.git)?\/?$/, "");
+		const complete = new RegExp(REPO).test(address);
+		return complete
+			? { kind: "ready", input: { repo: address, settings } }
+			: { kind: "missing", line: t("incomplete") };
 	}, [repo, draft, t]);
 	return (
 		<Stack gap="xSmall">
