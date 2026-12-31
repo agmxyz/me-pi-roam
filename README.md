@@ -3,6 +3,7 @@
 My [Pi Roam](https://pi.dev) plugins.
 
 - [autocompact](plugins/autocompact): compacts 1M-token models at a percentage you choose (40% by default)
+- [ttm](plugins/ttm): merges reviewed, green pull requests after you approve them in the Inbox
 
 ## Install
 
