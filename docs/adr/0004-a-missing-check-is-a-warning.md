@@ -7,3 +7,11 @@ A person lists the checks they expect in a repo. One that did not run does not b
 A merge into a spec branch has no approval, so there a missing check must still be asked about.
 
 Agents cannot change the list.
+
+## A test command replaces the checks
+
+A repo without CI got the same warning on every card, and nobody tested the commit that ttm made by adding a newer `main`. So a person can give the repo a test command instead of a list of checks. ttm runs it on each commit it is about to merge, and only its result counts: a failure stops the merge, and the forge's checks are neither read nor waited for. A repo has one or the other, because two sources could disagree about green.
+
+ttm runs the command on the computer that runs Pi Roam, with Pi Roam's own access. A sandbox would be safer, but the agents that write the code already have that access, and pull requests from forks are refused. The cost is that a check which fails on the forge no longer stops a merge there.
+
+Agents cannot change the command.

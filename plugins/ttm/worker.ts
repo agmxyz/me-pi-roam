@@ -16,10 +16,10 @@ export default defineFacet((_host, self) => {
 const read = () =>
 	defineTool({
 		name: "read",
-		description: `Reads a merge desk: its repo, expected checks and landings (${DESK_FROM}).`,
+		description: `Reads a merge desk: its repo, expected checks or test command, and landings (${DESK_FROM}).`,
 		replay: "safe",
 		parameters: obj({ desk: DeskId }),
-		structuredOutputSchema: obj({ repo: str(), checks: arr(str()), landings: arr(LandingView) }),
+		structuredOutputSchema: obj({ repo: str(), checks: arr(str()), test: str(), landings: arr(LandingView) }),
 		execute: async ({ desk }, _api, context) =>
 			answered(
 				await chord(async (ctx) => {
@@ -27,6 +27,7 @@ const read = () =>
 					return {
 						repo: held.repo.value,
 						checks: held.settings.value.checks,
+						test: held.settings.value.test,
 						landings: held.landings.value,
 					};
 				}, context),

@@ -26,7 +26,7 @@ before(async () => {
 		pi = await things.pi({}, ctx);
 		const input = { folder: ids.folder(dir) };
 		home = (await makeWorkspace(things, Project, { workspace: pi, name: "Home", input, by }, ctx)).workspace;
-		const settings = { checks: ["test"], sensitive: [] };
+		const settings = { checks: ["test"], sensitive: [], test: "" };
 		const made = { workspace: home, name: "Our desk", input: { repo: "github.com/o/r", settings }, by };
 		desk = (await makeThing(things, DeskKind, made, ctx)).thing;
 	}, context);
@@ -49,4 +49,21 @@ it("shows a desk, and saves its settings", async () => {
 	await page.browser.reload();
 	await page.browser.wait(`document.querySelector('[data-ttm="sensitive"]')?.value === ".github/**"`);
 	assert.equal(await page.browser.evaluate(`document.querySelector('[data-ttm="checks"]').value`), "test");
+});
+
+it("takes a test command in place of the expected checks, not beside them", async () => {
+	await page.browser.type('[data-ttm="test"]', "npm test");
+	await page.browser.wait(`document.body.innerText.includes("Give a test command or expected checks, not both.")`);
+	const save = `[...document.querySelectorAll("button")].find((button) => button.innerText === "Save")`;
+	assert.equal(await page.browser.evaluate(`${save}.disabled`), true);
+	await page.browser.evaluate(`(() => {
+		document.querySelector('[data-ttm="checks"]').select();
+		document.execCommand("delete");
+	})()`);
+	await page.browser.wait(`${save}?.disabled === false`);
+	await page.browser.evaluate(`${save}.click()`);
+	await page.browser.wait(`!${save}`);
+	await page.browser.reload();
+	await page.browser.wait(`document.querySelector('[data-ttm="test"]')?.value === "npm test"`);
+	assert.equal(await page.browser.evaluate(`document.querySelector('[data-ttm="checks"]').value`), "");
 });

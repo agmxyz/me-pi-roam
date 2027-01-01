@@ -1,9 +1,12 @@
+import { join } from "node:path";
 import {
+	arr,
 	type Context,
 	type Ctx,
 	contribute,
 	defineFacet,
 	invalid,
+	obj,
 	type PiRoamPrincipal,
 	type RequestId,
 	reportError,
@@ -21,21 +24,23 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { DeskId, DeskKind, MergeApproval, nameOf, Settings } from "./contract.ts";
+import { DeskId, DeskKind, decidesTwice, MergeApproval, nameOf, Settings } from "./contract.ts";
 import { forgeOf } from "./forge.ts";
 import { type Answer, active, type Checks, type Landing, step } from "./landing.ts";
+import { localTests } from "./local-tests.ts";
 import { ttmPlugin } from "./plugin.ts";
 import { Store, serveStore } from "./store.ts";
 
 const RepoOf = ttmPlugin.thingValue(DeskKind, "repo", { version: 1, schema: str(), empty: "" });
-const SettingsOf = ttmPlugin.thingValue(DeskKind, "settings", {
+const WarningsOf = ttmPlugin.thingValue(DeskKind, "settings", {
 	version: 1,
-	schema: Settings,
+	schema: obj({ checks: arr(str()), sensitive: arr(str()) }),
 	empty: { checks: [], sensitive: [] },
 });
+const TestOf = ttmPlugin.thingValue(DeskKind, "test", { version: 1, schema: str(), empty: "" });
 /** A desk's settings for the loop, which holds no thing; none once the desk is gone. */
 const DeskSettings = ttmPlugin.local("desk-settings", {
-	version: 1,
+	version: 2,
 	params: { desk: DeskId },
 	members: { repo: str(), settings: Settings },
 });
@@ -43,6 +48,13 @@ const DeskSettings = ttmPlugin.local("desk-settings", {
 const POLL_MS = Number(process.env.TTM_POLL_MS ?? 10_000);
 const LANDINGS_SHOWN = 100;
 
+const settingsOf = ([lists, test]: readonly [Omit<Settings, "test">, string]): Settings => ({ ...lists, test });
+const checked = (settings: Settings) => {
+	if (decidesTwice(settings)) {
+		throw invalid("args", "ttm: a desk has a test command or a list of expected checks, not both");
+	}
+	return settings;
+};
 const viewOf = ({ pr, title, url, state, reason, head }: Landing) => ({ pr, title, url, state, reason, head });
 
 export default defineFacet((host, self) => {
@@ -50,14 +62,15 @@ export default defineFacet((host, self) => {
 	serveStore(host);
 	host.serve(DeskSettings, ({ desk }, self) => ({
 		repo: RepoOf.at(self, desk).value,
-		settings: SettingsOf.at(self, desk).value,
+		settings: self.derive([WarningsOf.at(self, desk).value, TestOf.at(self, desk).value], settingsOf),
 	}));
 
 	thingServer(host, DeskKind, {
-		values: [RepoOf, SettingsOf],
+		values: [RepoOf, WarningsOf, TestOf],
 		implement: ({ thing, caller, self }) => {
 			const repo = RepoOf.at(self, thing);
-			const settings = SettingsOf.at(self, thing);
+			const warnings = WarningsOf.at(self, thing);
+			const test = TestOf.at(self, thing);
 			const store = self.get(Store, {});
 			const runtime = self.registry(ServerRuntime);
 			const rows = self.liveQuery(store.landings.ofDesk, { desk: thing }, { first: LANDINGS_SHOWN });
@@ -70,7 +83,7 @@ export default defineFacet((host, self) => {
 			};
 			return {
 				repo: () => repo.value,
-				settings: () => settings.value,
+				settings: () => self.derive([warnings.value, test.value], settingsOf),
 				landings: () => self.derive([rows], ([{ rows: now }]) => now.map(({ landing }) => viewOf(landing))),
 				handOver: async ({ pr, conversation }, ctx) => {
 					if (caller.kind !== "agent") throw invalid("args", "ttm: only a session's agent hands over");
@@ -143,7 +156,13 @@ export default defineFacet((host, self) => {
 					);
 					return null;
 				},
-				setSettings: (next, ctx) => settings.update(() => next, ctx),
+				setSettings: async (next, ctx) => {
+					const { test: command, ...lists } = checked(next);
+					const write = [() => warnings.update(() => lists, ctx), () => test.update(() => command, ctx)];
+					// What is emptied goes first: the desk never has both a command and expected checks.
+					for (const one of command === "" ? write.reverse() : write) await one();
+					return null;
+				},
 				askAgain: async ({ pr }, ctx) => {
 					const found = await find(pr, ctx);
 					if (found?.landing.declined !== 1) throw invalid("args", `ttm: #${pr} was not declined`);
@@ -158,7 +177,9 @@ export default defineFacet((host, self) => {
 		},
 		making: async ({ thing, input }, ctx) => {
 			await RepoOf.start(thing, input.repo, ctx);
-			await SettingsOf.start(thing, input.settings, ctx);
+			const { test, ...lists } = checked(input.settings);
+			await WarningsOf.start(thing, lists, ctx);
+			await TestOf.start(thing, test, ctx);
 		},
 	});
 
@@ -205,7 +226,12 @@ export default defineFacet((host, self) => {
 				)
 			).request;
 
-		const advance = async (row: { version: number; landing: Landing }, busy: boolean, ctx: Context) => {
+		const advance = async (
+			row: { version: number; landing: Landing },
+			busy: boolean,
+			tests: ReturnType<typeof localTests>,
+			ctx: Context,
+		) => {
 			let { version } = row;
 			const save = async (landing: Landing) => {
 				if (!(await store.put({ version, landing }, ctx))) throw new Changed();
@@ -213,13 +239,22 @@ export default defineFacet((host, self) => {
 			};
 			await runtime.value.host.root(async (root) => {
 				const { repo, settings } = await root.get(DeskSettings, { desk: row.landing.desk });
+				const forge = forgeOf(row.landing.repo, runtime.value.cacheDir);
 				const next = await step(row.landing, {
-					forge: forgeOf(row.landing.repo, runtime.value.cacheDir),
+					forge,
 					// A desk that is gone reads as empty.
 					settings: repo.value === "" ? undefined : settings.value,
 					now: Date.now(),
 					busy,
 					save,
+					test: async (landing, command) => {
+						const { repo, pr, head } = landing;
+						const pass = { repo, pr, head, command };
+						if (await store.hasPassed(pass, ctx)) return { passed: true };
+						const result = tests.result(nameOf(landing), head, command, (dir) => forge.checkOut(head, dir));
+						if (result?.passed === true) await store.keepPass(pass, ctx);
+						return result;
+					},
 					ask: (landing, checks, sensitive) => askAsServer(landing, sensitive, checks, root),
 					answer: async (request): Promise<Answer> => {
 						const { value } = (await root.get(RequestOutcomeOf, { request: request as RequestId })).outcome;
@@ -231,6 +266,7 @@ export default defineFacet((host, self) => {
 					},
 				});
 				if (next !== row.landing) await save(next);
+				if (!active(next)) tests.stop(nameOf(next));
 				if (next.tell === "") return;
 				// An archived session hears nothing; the desk still shows why the landing stopped.
 				if (await gone(next.session, root)) return save({ ...next, tell: "" });
@@ -248,29 +284,35 @@ export default defineFacet((host, self) => {
 		};
 
 		self.onLive(async (ctx) => {
-			while (ctx.abortSignal?.aborted !== true) {
-				const repos = Map.groupBy(await store.all({}, ctx), ({ landing }) => landing.repo);
-				await Promise.all(
-					[...repos.values()].map(async (rows) => {
-						// One at a time in a repo: a merge moves the base under the next.
-						for (const row of rows) {
-							if (!active(row.landing) && row.landing.tell === "") continue;
-							const others = (await store.all({}, ctx)).filter(
-								({ landing }) => landing.repo === row.landing.repo && landing.pr !== row.landing.pr,
-							);
-							const busy = others.some(
-								({ landing }) => landing.state === "asking" || landing.state === "merging",
-							);
-							try {
-								await advance(row, busy, ctx);
-							} catch (error) {
-								if (ctx.abortSignal?.aborted === true || error instanceof Changed) continue;
-								reportError(`ttm: ${nameOf(row.landing)}`, error, ctx);
+			const tests = localTests(join(runtime.value.cacheDir, "ttm", "tests"));
+			try {
+				while (ctx.abortSignal?.aborted !== true) {
+					const repos = Map.groupBy(await store.all({}, ctx), ({ landing }) => landing.repo);
+					await Promise.all(
+						[...repos.values()].map(async (rows) => {
+							// One at a time in a repo: a merge moves the base under the next.
+							for (const row of rows) {
+								if (!active(row.landing)) tests.stop(nameOf(row.landing));
+								if (!active(row.landing) && row.landing.tell === "") continue;
+								const others = (await store.all({}, ctx)).filter(
+									({ landing }) => landing.repo === row.landing.repo && landing.pr !== row.landing.pr,
+								);
+								const busy = others.some(
+									({ landing }) => landing.state === "asking" || landing.state === "merging",
+								);
+								try {
+									await advance(row, busy, tests, ctx);
+								} catch (error) {
+									if (ctx.abortSignal?.aborted === true || error instanceof Changed) continue;
+									reportError(`ttm: ${nameOf(row.landing)}`, error, ctx);
+								}
 							}
-						}
-					}),
-				);
-				await sleep(POLL_MS, ctx);
+						}),
+					);
+					await sleep(POLL_MS, ctx);
+				}
+			} finally {
+				await tests.close();
 			}
 		});
 	});

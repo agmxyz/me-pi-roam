@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
 import { type Answer, type Check, type Forge, type Landing, type Pull, step, type World } from "../landing.ts";
+import type { TestResult } from "../local-tests.ts";
 
 let pull: Pull;
 let checks: Check[];
@@ -10,6 +11,9 @@ let answer: Answer;
 let busy: boolean;
 let updateFails: boolean;
 let expected: string[] | undefined;
+let command: string;
+/** What the test command gave, by commit. */
+let tested: Record<string, TestResult>;
 let now: number;
 let calls: string[];
 let onMerge: () => void;
@@ -33,6 +37,8 @@ beforeEach(() => {
 	busy = false;
 	updateFails = false;
 	expected = ["test"];
+	command = "";
+	tested = {};
 	now = 1_000;
 	calls = [];
 	onMerge = () => {
@@ -68,7 +74,11 @@ beforeEach(() => {
 const forge: Forge = {
 	pull: async () => pull,
 	behind: async () => behind,
-	checks: async () => checks,
+	checks: async () => {
+		assert.equal(command, "", "a desk with a test command reads no checks");
+		return checks;
+	},
+	checkOut: async () => {},
 	files: async () => ["src/a.ts", ".github/workflows/ci.yml"],
 	update: async (_pr, head) => {
 		if (updateFails) throw new Error("protected branch");
@@ -85,12 +95,13 @@ async function run(steps = 1) {
 	for (let i = 0; i < steps; i++) {
 		const world: World = {
 			forge,
-			settings: expected && { checks: expected, sensitive: [".github/**"] },
+			settings: expected && { checks: expected, sensitive: [".github/**"], test: command },
 			now,
 			busy,
 			save: async (next) => {
 				landing = next;
 			},
+			test: async ({ head }) => tested[head],
 			ask: async (_landing, { missing }, sensitive) => {
 				calls.push(`ask ${[...missing, ...sensitive].join()}`);
 				return "request";
@@ -164,6 +175,41 @@ it("asks again when its own update leaves a check missing that had passed", asyn
 	checks = [{ name: "test", result: "skipped" }];
 	assert.equal((await run()).state, "asking");
 	assert.ok(!calls.includes("merge a2"));
+});
+
+it("lets the test command alone decide, again on its own update after the approval", async () => {
+	expected = [];
+	command = "npm test";
+	assert.equal((await run()).reason, "Running the local tests");
+	tested.a = { passed: true };
+	assert.equal((await run()).state, "asking");
+	assert.deepEqual(calls, ["ask .github/workflows/ci.yml"], "no warning about a missing check");
+	answer = "approved";
+	behind = true;
+	await run(2);
+	pull = { ...pull, head: "a2" };
+	behind = false;
+	own = true;
+	assert.equal((await run(2)).reason, "Running the local tests");
+	tested.a2 = { passed: true };
+	assert.equal((await run(2)).state, "merged");
+	assert.deepEqual(calls.slice(1), ["update a", "merge a2"]);
+});
+
+it("stops when the test command fails, telling the end of its output", async () => {
+	expected = [];
+	command = "npm test";
+	tested.a = { passed: false, why: "the local tests failed.", output: "1 !== 2" };
+	assert.deepEqual([(await run()).state, landing.reason], ["stopped", "the local tests failed."]);
+	assert.match(landing.tell, /1 !== 2/);
+});
+
+it("never runs the test command on a fork", async () => {
+	expected = [];
+	command = "npm test";
+	pull = { ...pull, fork: true };
+	tested = new Proxy({}, { get: () => assert.fail("it ran") });
+	assert.match((await run()).reason, /fork/);
 });
 
 it("merges nothing for a desk that is gone", async () => {

@@ -1,6 +1,8 @@
 // The plugin on a real server: an agent hands over with its tool, another reviews, the owner answers in the Inbox.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
@@ -62,13 +64,14 @@ beforeEach(async () => {
 		const input = { folder: ids.folder(dir) };
 		const pi = await things.pi({}, ctx);
 		home = (await makeWorkspace(things, Project, { workspace: pi, name: "Home", input, by }, ctx)).workspace;
-		const settings = { checks: ["test"], sensitive: ["src/**"] };
+		const settings = { checks: ["test"], sensitive: ["src/**"], test: "" };
 		const made = { workspace: home, name: "Desk", input: { repo: "github.com/o/r", settings }, by };
 		desk = (await makeThing(things, DeskKind, made, ctx)).thing;
 	}, context);
 });
 afterEach(async () => {
 	process.env.PATH = PATH;
+	for (const name of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) delete process.env[name];
 	await t?.close(context);
 	await rm(dir, { recursive: true, force: true });
 });
@@ -123,10 +126,10 @@ async function mainAgent(code: string): Promise<{ session: SessionId; seen: stri
 }
 
 const HAND_OVER = () => `return await tools.agmxyz__ttm__desk__hand_over({ desk: "${desk}", pr: 1 });`;
-const review = (session: SessionId, conversation: string, pass = true) =>
+const review = (session: SessionId, conversation: string, head = HEAD, pass = true) =>
 	as({ kind: "worker", session }, async (ctx) => {
 		const held = withTicks(await ctx.get(DeskKind.contract, { workspace: session, thing: desk }), "write")!;
-		await held.review({ pr: 1, head: HEAD, pass, findings: "Looks right.", conversation }, ctx);
+		await held.review({ pr: 1, head, pass, findings: "Looks right.", conversation }, ctx);
 	});
 
 it("merges once after a hand over, a review by another agent and the owner's yes, over a restart", async () => {
@@ -185,4 +188,85 @@ it("keeps its card when the session that handed over is archived", async () => {
 		(await ctx.get(Request, { request: card!.request })).answer!({ answer: { approve: true } }, ctx),
 	);
 	await reaches("merged");
+});
+
+/** Gives the desk `command`, and its repo on the forge one commit with a file; answers the commit. */
+async function testedBy(command: string): Promise<string> {
+	const origin = join(dir, "origin");
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: origin, encoding: "utf8" }).trim();
+	await mkdir(origin);
+	git("init", "--quiet");
+	await writeFile(join(origin, "a.txt"), "from the commit");
+	git("add", ".");
+	git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "Add a");
+	const head = git("rev-parse", "HEAD");
+	process.env.GIT_CONFIG_COUNT = "1";
+	process.env.GIT_CONFIG_KEY_0 = `url.file://${origin}.insteadOf`;
+	process.env.GIT_CONFIG_VALUE_0 = "https://github.com/o/r.git";
+	await writeFile(join(dir, "repo.json"), JSON.stringify({ state: "open", head, calls: [], checksUnread: true }));
+	await as(owner, async (ctx) => {
+		const held = withTicks(await ctx.get(DeskKind.contract, { workspace: home, thing: desk }), "edit")!;
+		await assert.rejects(held.setSettings({ checks: ["test"], sensitive: [], test: command }, ctx), /not both/);
+		await held.setSettings({ checks: [], sensitive: [], test: command }, ctx);
+	});
+	return head;
+}
+
+it("tests the commit in a checkout of its own, again after a restart, and once it passed never again", async () => {
+	const ran = join(dir, "ran");
+	const go = join(dir, "go");
+	const head = await testedBy(
+		`echo "$(pwd) $(git rev-parse HEAD) $(cat a.txt)" >> ${ran}; until [ -e ${go} ]; do sleep 0.05; done`,
+	);
+	const runs = async () => (existsSync(ran) ? (await readFile(ran, "utf8")).trim().split("\n") : []);
+	const { session } = await mainAgent(HAND_OVER());
+	await reaches("checking", "Running the local tests");
+	await eventually("the first run", async () => (await runs()).length === 1 || undefined);
+	t = await t.restart(context);
+	await eventually("the second run", async () => (await runs()).length === 2 || undefined);
+	assert.deepEqual(await cards(), []);
+	await writeFile(go, "");
+	await reaches("checking", "Needs a review");
+	await review(session, "2", head);
+	await reaches("asking");
+	const [card] = await cards();
+	const { input } = await as(owner, async (ctx) =>
+		(await ctx.get(Request, { request: card!.request })).read!({}, ctx),
+	);
+	const { passed, missing } = input as { passed: string[]; missing: string[] };
+	assert.deepEqual({ passed, missing }, { passed: ["local tests"], missing: [] });
+	t = await t.restart(context);
+	await as(owner, async (ctx) =>
+		(await ctx.get(Request, { request: card!.request })).answer!({ answer: { approve: true } }, ctx),
+	);
+	await reaches("merged");
+	const all = await runs();
+	assert.equal(all.length, 2);
+	for (const line of all) {
+		assert.ok(line.endsWith(` ${head} from the commit`), line);
+		assert.ok(!existsSync(line.slice(0, line.indexOf(` ${head}`))), "its checkout is gone");
+	}
+});
+
+it("tells the session how the test command failed; agents read the command but can't change it", async () => {
+	await testedBy("echo 1 is not 2; exit 3");
+	const { session, seen } = await mainAgent(
+		`await tools.agmxyz__ttm__desk__hand_over({ desk: "${desk}", pr: 1 }); return await tools.agmxyz__ttm__desk__read({ desk: "${desk}" });`,
+	);
+	assert.match(seen, /echo 1 is not 2; exit 3/);
+	await as({ kind: "worker", session }, async (ctx) => {
+		const held = await ctx.get(DeskKind.contract, { workspace: session, thing: desk });
+		assert.equal(withTicks(held, "edit"), undefined);
+	});
+	await reaches("stopped", "the local tests failed (ended with 3)");
+	await eventually("the message", async () =>
+		as(owner, async (ctx) => {
+			const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+			const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent", ctx))).rows;
+			const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+			const feed = await ctx.get(AgentConversation, { session, conversation: agent.main.value! });
+			const { items } = await withTicks(feed, "read")!.entries({ limit: 50, order: "ascending" }, ctx);
+			return /The end of their output:[^"]*1 is not 2/.test(JSON.stringify(items)) || undefined;
+		}),
+	);
 });

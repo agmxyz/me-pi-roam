@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { checkOut, git as gitIn } from "./git.ts";
 import type { Check, Forge } from "./landing.ts";
 import { run } from "./run.ts";
 
@@ -41,8 +42,7 @@ export function gitlab(project: string, cache: string): Forge {
 		(await api<{ commit: { id: string } }>(`${at}/repository/branches/${encodeURIComponent(branch)}`)).commit.id;
 
 	const dir = join(cache, `${encodeURIComponent(project)}.git`);
-	const git = (...args: string[]) =>
-		run("git", ["-c", "credential.helper=", "-c", "credential.helper=!glab auth git-credential", ...args], dir);
+	const git = (...args: string[]) => gitIn("glab", dir, ...args);
 	const remote = `https://gitlab.com/${project}.git`;
 	/** Fetches commits into a store without a checkout, their files only when a merge needs them. */
 	const fetch = async (...commits: string[]) => {
@@ -105,6 +105,7 @@ export function gitlab(project: string, cache: string): Forge {
 			);
 			return checks.flat();
 		},
+		checkOut: (commit, dir) => checkOut("glab", remote, commit, dir),
 		files: async (pr) =>
 			(await list<{ old_path: string; new_path: string }>(`${at}/merge_requests/${pr}/diffs`)).flatMap(
 				({ old_path, new_path }) => (old_path === new_path ? [new_path] : [new_path, old_path]),

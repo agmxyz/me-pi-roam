@@ -14,11 +14,21 @@ import {
 import { messages } from "./messages.ts";
 import { ttmPlugin } from "./plugin.ts";
 
-/** The checks a card warns about when they did not run, and the files it warns about when they changed. */
-export const Settings = obj({ checks: arr(str()), sensitive: arr(str()) });
+/**
+ * The checks a card warns about when they did not run, the files it warns about when they changed, and the command that
+ * decides in place of any check ("": none).
+ */
+export const Settings = obj({ checks: arr(str()), sensitive: arr(str()), test: str() });
 export type Settings = Static<typeof Settings>;
 const Line = str({ min: 1, max: 300 });
-const SettingsInput = obj({ checks: arr(Line, { max: 50 }), sensitive: arr(Line, { max: 50 }) });
+const SettingsInput = obj({
+	checks: arr(Line, { max: 50 }),
+	sensitive: arr(Line, { max: 50 }),
+	test: str({ max: 2000 }),
+});
+
+/** Whether `settings` has both a test command and expected checks: only one can decide. */
+export const decidesTwice = ({ checks, test }: Settings) => test !== "" && checks.length > 0;
 
 /** A repo by its forge and path: `github.com/owner/name`, `gitlab.com/group/subgroup/name`. */
 export const REPO = "^(github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|gitlab\\.com(/[A-Za-z0-9_.-]+){2,})$";
@@ -38,7 +48,7 @@ export const DeskView = ttmPlugin.view("landings");
 
 /** Merges one repo's pull requests. Its settings decide what a person is warned about, so only people make one or change it. */
 export const DeskKind = ttmPlugin.thing("desk", {
-	version: 1,
+	version: 2,
 	make: { atLeast: admin, for: "people" },
 	state: { repo: str(), settings: Settings, landings: arr(LandingView) },
 	methods: {
