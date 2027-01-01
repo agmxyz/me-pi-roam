@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "agmxyz.ttm",
+	"version": "0.1.0",
+	"title": "Ticket to Merge",
+	"description": "Merges reviewed, green pull requests after you approve them in the Inbox.",
+	"requires": ["pi.harness", "pi.sessions"]
+}

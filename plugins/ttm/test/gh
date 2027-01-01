@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// A stand-in for `gh api`: its repo is the JSON file $TTM_FAKE_GH names, `calls` counting the writes.
+import { readFileSync, writeFileSync } from "node:fs";
+
+const file = process.env.TTM_FAKE_GH;
+const repo = JSON.parse(readFileSync(file, "utf8"));
+const [, path, ...args] = process.argv.slice(2);
+const print = (value) => console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
+const field = (name) => args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+const { head } = repo;
+
+if (args.includes("PUT") && path.endsWith("/merge")) {
+	if (repo.state !== "open" || field("sha") !== head) process.exit(1);
+	repo.state = "merged";
+	repo.calls.push(`merge ${head}`);
+	writeFileSync(file, JSON.stringify(repo));
+	print({ merged: true });
+} else if (path.includes("/check-runs")) {
+	print({ check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
+} else if (path.includes("/status")) print({ statuses: [] });
+else if (path.includes("/files")) print([{ filename: "src/a.ts" }]);
+else if (path.includes("/compare/")) print({ behind_by: 0, status: "identical" });
+else if (path.includes("/pulls/")) {
+	print({
+		state: repo.state === "open" ? "open" : "closed",
+		merged: repo.state === "merged",
+		draft: false,
+		mergeable: true,
+		title: "Add a",
+		html_url: "https://github.com/o/r/pull/1",
+		head: { sha: head, repo: { full_name: "o/r" } },
+		base: { ref: "main", repo: { full_name: "o/r" } },
+	});
+} else print({ allow_squash_merge: true });
