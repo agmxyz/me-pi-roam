@@ -2,6 +2,7 @@
 import { matchesGlob } from "node:path";
 import { arr, int, obj, SessionId, type Static, str } from "@earendil-works/pi-roam/v1";
 import { DeskId, nameOf, type Settings } from "./contract.ts";
+import type { TestResult } from "./local-tests.ts";
 
 export type Pull = {
 	readonly state: "open" | "merged" | "closed";
@@ -23,6 +24,8 @@ export type Forge = {
 	pull(pr: number): Promise<Pull>;
 	behind(base: string, head: string): Promise<boolean>;
 	checks(head: string): Promise<readonly Check[]>;
+	/** Puts the files of `commit` in the new folder `dir`. */
+	checkOut(commit: string, dir: string): Promise<void>;
 	files(pr: number): Promise<readonly string[]>;
 	/** Merges the base into the pull request, only while its head is `head`. */
 	update(pr: number, head: string): Promise<void>;
@@ -77,6 +80,8 @@ export type World = {
 	readonly now: number;
 	/** Whether another landing of the repo is asking or merging. */
 	readonly busy: boolean;
+	/** The result of the desk's test command on the landing's head; none while it runs. */
+	test(landing: Landing, command: string): Promise<TestResult | undefined>;
 	/** Raises the approval; the same `asks` raises the same one. */
 	ask(landing: Landing, checks: Checks, sensitive: readonly string[]): Promise<string>;
 	answer(request: string): Promise<Answer>;
@@ -88,18 +93,20 @@ export type World = {
 const MISSING_MS = 5 * 60_000;
 /** What is missing where no check is expected and none ran. */
 const ANY_CHECK = "any check at all";
+/** What a card says passed when a desk has a test command. */
+const LOCAL_TESTS = "local tests";
 const UPDATE_RETRY_MS = 2 * 60_000;
 
 export const active = ({ state }: Landing) => state === "checking" || state === "asking" || state === "merging";
 
 const tell = (landing: Landing, text: string) => ({ tell: text, told: landing.told + 1 });
-const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const stop = (landing: Landing, reason: string): Landing => ({
+const stop = (landing: Landing, reason: string, details = ""): Landing => ({
 	...landing,
 	state: "stopped",
 	reason,
-	...tell(landing, `${nameOf(landing)} stopped: ${reason}`),
+	...tell(landing, `${nameOf(landing)} stopped: ${reason}${details}`),
 });
 const merged = (landing: Landing): Landing => ({
 	...landing,
@@ -182,7 +189,17 @@ async function checking(from: Landing, world: World): Promise<Landing> {
 		}
 		return updating;
 	}
-	const checks = await forge.checks(landing.head);
+	let checks: readonly Check[];
+	if (settings.test === "") checks = await forge.checks(landing.head);
+	else {
+		const result = await world.test(landing, settings.test);
+		if (result === undefined) return waiting(landing, "Running the local tests");
+		if (!result.passed) {
+			const end = result.output === "" ? "" : `\n\nThe end of their output:\n\n${result.output}`;
+			return stop(landing, result.why, `${end}\n\nHand it over again to run them again.`);
+		}
+		checks = [{ name: LOCAL_TESTS, result: "passed" }];
+	}
 	const failed = names(checks, "failed");
 	if (failed.length > 0) {
 		return stop(landing, `these checks failed: ${failed.join(", ")}. Fix them, then hand it over again.`);

@@ -49,8 +49,12 @@ An agent, never the writer, that checks one commit against its ticket and the re
 _Avoid_: Approver
 
 **Green**:
-Said of a commit on which no check has failed or is still running, and every check expected for the repo has passed. The forge's own "success" is not enough.
+Said of a commit on which no check has failed or is still running, and every check expected for the repo has passed. The forge's own "success" is not enough. Where the repo has a test command, green means only that the command passed on the commit.
 _Avoid_: Approved, reviewed, passing
+
+**Test command**:
+The command that decides whether a commit is green in a repo whose checks ttm does not read.
+_Avoid_: Local check, pipeline, CI
 
 **Landing**:
 The path of one handed-over pull request to its merge: checked, approved if it goes to `main`, and merged.

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for `gh api`: its repo is the JSON file $TTM_FAKE_GH names, `calls` counting the writes.
+// With `checksUnread` it refuses to answer about checks.
 import { readFileSync, writeFileSync } from "node:fs";
 
 const file = process.env.TTM_FAKE_GH;
@@ -16,6 +17,7 @@ if (args.includes("PUT") && path.endsWith("/merge")) {
 	writeFileSync(file, JSON.stringify(repo));
 	print({ merged: true });
 } else if (path.includes("/check-runs")) {
+	if (repo.checksUnread) process.exit(1);
 	print({ check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
 } else if (path.includes("/status")) print({ statuses: [] });
 else if (path.includes("/files")) print([{ filename: "src/a.ts" }]);

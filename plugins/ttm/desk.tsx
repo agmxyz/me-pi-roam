@@ -9,7 +9,7 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
-import { type DeskKind, REPO, type Settings } from "./contract.ts";
+import { type DeskKind, decidesTwice, REPO, type Settings } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 export const DESK_READ = ["repo", "settings", "landings"] as const;
@@ -22,9 +22,10 @@ const linesOf = (text: string) =>
 		.filter((line) => line !== "");
 
 /** What a person typed: as text, so that a line being typed is not cleaned under them. */
-type Draft = { readonly checks: string; readonly sensitive: string };
+type Draft = { readonly checks: string; readonly test: string; readonly sensitive: string };
 const settingsOf = (draft: Draft): Settings => ({
 	checks: linesOf(draft.checks),
+	test: draft.test.trim(),
 	sensitive: linesOf(draft.sensitive),
 });
 
@@ -46,6 +47,7 @@ function Fields({ draft, onDraft }: { readonly draft: Draft; readonly onDraft?: 
 	return (
 		<>
 			{field("checks")}
+			{field("test")}
 			{field("sensitive")}
 		</>
 	);
@@ -57,7 +59,12 @@ export function DeskSettings({ held, readOnly }: ThingSettingsProps<typeof DeskK
 	const action = useAction(held);
 	const { t } = useMessages(messages);
 	const [draft, setDraft] = useState<Draft>();
-	const shown = draft ?? { checks: settings.checks.join("\n"), sensitive: settings.sensitive.join("\n") };
+	const shown = draft ?? {
+		checks: settings.checks.join("\n"),
+		test: settings.test,
+		sensitive: settings.sensitive.join("\n"),
+	};
+	const twice = decidesTwice(settingsOf(shown));
 	const save = async () => {
 		if (edit === undefined) return;
 		const result = await action.run((ctx) => edit.setSettings(settingsOf(shown), ctx));
@@ -68,11 +75,11 @@ export function DeskSettings({ held, readOnly }: ThingSettingsProps<typeof DeskK
 			<Text>{repo}</Text>
 			<Fields draft={shown} onDraft={edit === undefined ? undefined : setDraft} />
 			{draft !== undefined && (
-				<Button disabled={action.pending} onClick={save}>
+				<Button disabled={action.pending || twice} onClick={save}>
 					{t("save")}
 				</Button>
 			)}
-			<ErrorLine text={action.error} />
+			<ErrorLine text={twice ? t("either") : action.error} />
 		</Stack>
 	);
 }
@@ -84,6 +91,7 @@ export function DeskMake({ onState, prefill }: MakeProps<MakeInput>) {
 	const [repo, setRepo] = useState(prefill?.repo ?? "");
 	const [draft, setDraft] = useState<Draft>({
 		checks: prefill?.settings?.checks.join("\n") ?? "",
+		test: prefill?.settings?.test ?? "",
 		sensitive: prefill?.settings?.sensitive.join("\n") ?? "",
 	});
 	useMakeState(onState, () => {
@@ -92,6 +100,7 @@ export function DeskMake({ onState, prefill }: MakeProps<MakeInput>) {
 			.trim()
 			.replace(/^https:\/\//, "")
 			.replace(/(\.git)?\/?$/, "");
+		if (decidesTwice(settings)) return { kind: "missing", line: t("either") };
 		const complete = new RegExp(REPO).test(address);
 		return complete
 			? { kind: "ready", input: { repo: address, settings } }

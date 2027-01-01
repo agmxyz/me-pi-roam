@@ -10,6 +10,8 @@ export const messages = ttmPlugin.messages({
 		requestTitle: "Approve a merge",
 		repo: "Repository address (https://github.com/… or https://gitlab.com/…)",
 		checks: "Checks you expect to run, one per line (none: leave it empty)",
+		test: "Or a command that ttm runs on this computer to test each commit; it alone decides (none: leave it empty)",
+		either: "Give a test command or expected checks, not both.",
 		sensitive: "Sensitive files to warn about, one pattern per line",
 		incomplete: "Give the repository's address on github.com or gitlab.com.",
 		save: "Save",

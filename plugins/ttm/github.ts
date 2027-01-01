@@ -1,3 +1,4 @@
+import { checkOut } from "./git.ts";
 import type { Check, Forge, Pull } from "./landing.ts";
 import { run } from "./run.ts";
 
@@ -62,6 +63,7 @@ export const github = (repo: string): Forge => ({
 				}),
 		];
 	},
+	checkOut: (commit, dir) => checkOut("gh", `https://github.com/${repo}.git`, commit, dir),
 	files: async (pr) =>
 		(await pages<{ filename: string; previous_filename?: string }[]>(`repos/${repo}/pulls/${pr}/files?per_page=100`))
 			.flat()
