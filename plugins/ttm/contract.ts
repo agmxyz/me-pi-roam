@@ -86,15 +86,6 @@ export const MergeApproval = ttmPlugin.request("merge", {
 	answer: obj({ approve: bool() }),
 	answeredBy: { atLeast: admin },
 	title: messages.message("requestTitle"),
-	describe: ({ repo, pr, title, url, base, head, passed, missing, review, sensitive }) =>
-		[
-			`${nameOf({ repo, pr })}: ${title}`,
-			url,
-			`Merge ${head.slice(0, 12)} into ${base}`,
-			`Passed: ${passed.join(", ") || "none"}`,
-			...(missing.length === 0 ? [] : [`WARNING, did not run: ${missing.join(", ")}`]),
-			`Review: ${review}`,
-			...(sensitive.length === 0 ? [] : [`WARNING, sensitive files changed: ${sensitive.join(", ")}`]),
-		].join("\n"),
+	describe: ({ repo, pr, title }) => `Merge ${nameOf({ repo, pr })}: ${title}`,
 	waiting: "Waiting for a person to approve the merge",
 });
