@@ -8,6 +8,7 @@ let behind: boolean;
 let own: boolean;
 let answer: Answer;
 let busy: boolean;
+let updateFails: boolean;
 let expected: string[] | undefined;
 let now: number;
 let calls: string[];
@@ -30,6 +31,7 @@ beforeEach(() => {
 	own = false;
 	answer = "open";
 	busy = false;
+	updateFails = false;
 	expected = ["test"];
 	now = 1_000;
 	calls = [];
@@ -37,7 +39,7 @@ beforeEach(() => {
 		pull = { ...pull, state: "merged" };
 	};
 	landing = {
-		repo: "o/r",
+		repo: "github.com/o/r",
 		pr: 1,
 		desk: "d" as Landing["desk"],
 		session: "s" as Landing["session"],
@@ -69,6 +71,7 @@ const forge: Forge = {
 	checks: async () => checks,
 	files: async () => ["src/a.ts", ".github/workflows/ci.yml"],
 	update: async (_pr, head) => {
+		if (updateFails) throw new Error("protected branch");
 		calls.push(`update ${head}`);
 	},
 	isUpdate: async () => own,
@@ -198,6 +201,13 @@ it("keeps the approval over its own update of the base", async () => {
 	checks = [{ name: "test", result: "passed" }];
 	assert.equal((await run(2)).state, "merged");
 	assert.deepEqual(calls.slice(1), ["update a", "merge a2"], "no second question");
+});
+
+it("stops when the base cannot be added", async () => {
+	behind = true;
+	updateFails = true;
+	assert.match((await run()).reason, /could not be added: protected branch/);
+	assert.equal(landing.state, "stopped");
 });
 
 it("does not keep the approval when the new commit is not its own", async () => {

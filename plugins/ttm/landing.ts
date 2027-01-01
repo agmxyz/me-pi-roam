@@ -1,7 +1,7 @@
 // One pull request's way to its merge. `step` makes every move; the server only stores, asks and tells.
 import { matchesGlob } from "node:path";
 import { arr, int, obj, SessionId, type Static, str } from "@earendil-works/pi-roam/v1";
-import { DeskId, type Settings } from "./contract.ts";
+import { DeskId, nameOf, type Settings } from "./contract.ts";
 
 export type Pull = {
 	readonly state: "open" | "merged" | "closed";
@@ -93,17 +93,19 @@ const UPDATE_RETRY_MS = 2 * 60_000;
 export const active = ({ state }: Landing) => state === "checking" || state === "asking" || state === "merging";
 
 const tell = (landing: Landing, text: string) => ({ tell: text, told: landing.told + 1 });
+const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 const stop = (landing: Landing, reason: string): Landing => ({
 	...landing,
 	state: "stopped",
 	reason,
-	...tell(landing, `${landing.repo} #${landing.pr} stopped: ${reason}`),
+	...tell(landing, `${nameOf(landing)} stopped: ${reason}`),
 });
 const merged = (landing: Landing): Landing => ({
 	...landing,
 	state: "merged",
 	reason: "",
-	...tell(landing, `${landing.repo} #${landing.pr} is merged.`),
+	...tell(landing, `${nameOf(landing)} is merged.`),
 });
 
 /** What an open pull request must be at any time, or why it stops. */
@@ -170,7 +172,14 @@ async function checking(from: Landing, world: World): Promise<Landing> {
 		};
 		// Stored first: after a crash, the new commit is still known as ttm's own.
 		await world.save(updating);
-		await forge.update(landing.pr, landing.head);
+		try {
+			await forge.update(landing.pr, landing.head);
+		} catch (error) {
+			// Someone may have pushed meanwhile: the next step looks at that commit.
+			if ((await forge.pull(landing.pr)).head === landing.head) {
+				return stop(updating, `the latest ${landing.base} could not be added: ${textOf(error)}`);
+			}
+		}
 		return updating;
 	}
 	const checks = await forge.checks(landing.head);
@@ -186,7 +195,7 @@ async function checking(from: Landing, world: World): Promise<Landing> {
 			reason,
 			...tell(
 				landing,
-				`${landing.repo} #${landing.pr} needs an independent review of commit ${landing.head}. Start a new subagent that did not write the change. It checks the change against its ticket and the repo's standards, then calls ttm's review tool for that commit.`,
+				`${nameOf(landing)} needs an independent review of commit ${landing.head}. Start a new subagent that did not write the change. It checks the change against its ticket and the repo's standards, then calls ttm's review tool for that commit.`,
 			),
 		};
 	}
@@ -241,7 +250,7 @@ async function merging(landing: Landing, { forge }: World): Promise<Landing> {
 	} catch (error) {
 		// If this read fails too, the landing stays in merging and reads again.
 		if ((await forge.pull(landing.pr)).state !== "merged") {
-			return stop(landing, `the forge refused the merge: ${error instanceof Error ? error.message : error}`);
+			return stop(landing, `the forge refused the merge: ${textOf(error)}`);
 		}
 	}
 	return merged(landing);

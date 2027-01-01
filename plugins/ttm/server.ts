@@ -21,8 +21,8 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { DeskId, DeskKind, MergeApproval, Settings } from "./contract.ts";
-import { github } from "./github.ts";
+import { DeskId, DeskKind, MergeApproval, nameOf, Settings } from "./contract.ts";
+import { forgeOf } from "./forge.ts";
 import { type Answer, active, type Checks, type Landing, step } from "./landing.ts";
 import { ttmPlugin } from "./plugin.ts";
 import { Store, serveStore } from "./store.ts";
@@ -59,6 +59,7 @@ export default defineFacet((host, self) => {
 			const repo = RepoOf.at(self, thing);
 			const settings = SettingsOf.at(self, thing);
 			const store = self.get(Store, {});
+			const runtime = self.registry(ServerRuntime);
 			const rows = self.liveQuery(store.landings.ofDesk, { desk: thing }, { first: LANDINGS_SHOWN });
 			const find = async (pr: number, ctx: Ctx<PiRoamPrincipal>) =>
 				(await store.all({}, ctx)).find(({ landing }) => landing.repo === repo.value.value && landing.pr === pr);
@@ -78,7 +79,7 @@ export default defineFacet((host, self) => {
 					if (old !== undefined && active(old)) {
 						throw invalid("args", `ttm: #${pr} was handed over already (${old.state}: ${old.reason})`);
 					}
-					const pull = await github(repo.value.value).pull(pr);
+					const pull = await forgeOf(repo.value.value, runtime.value.cacheDir).pull(pr);
 					if (pull.state !== "open") throw invalid("args", `ttm: #${pr} is ${pull.state}`);
 					const same = old !== undefined && old.head === pull.head && old.base === pull.base;
 					if (same && old.declined === 1) {
@@ -135,7 +136,7 @@ export default defineFacet((host, self) => {
 									...landing,
 									state: "stopped",
 									reason: "the review has findings.",
-									tell: `${landing.repo} #${pr} stopped: the review has findings. Fix them, then hand it over again.\n\n${findings}`,
+									tell: `${nameOf(landing)} stopped: the review has findings. Fix them, then hand it over again.\n\n${findings}`,
 									told: landing.told + 1,
 								},
 						ctx,
@@ -196,7 +197,7 @@ export default defineFacet((host, self) => {
 							review: landing.review,
 							sensitive: [...sensitive],
 						},
-						why: `${landing.repo} #${landing.pr} is ready to merge`,
+						why: `${nameOf(landing)} is ready to merge`,
 						by: { kind: "plugin", plugin: ttmPlugin.name },
 						key: `${landing.repo}#${landing.pr}:${landing.head}:${landing.asks}`,
 					},
@@ -213,7 +214,7 @@ export default defineFacet((host, self) => {
 			await runtime.value.host.root(async (root) => {
 				const { repo, settings } = await root.get(DeskSettings, { desk: row.landing.desk });
 				const next = await step(row.landing, {
-					forge: github(row.landing.repo),
+					forge: forgeOf(row.landing.repo, runtime.value.cacheDir),
 					// A desk that is gone reads as empty.
 					settings: repo.value === "" ? undefined : settings.value,
 					now: Date.now(),
@@ -264,7 +265,7 @@ export default defineFacet((host, self) => {
 								await advance(row, busy, ctx);
 							} catch (error) {
 								if (ctx.abortSignal?.aborted === true || error instanceof Changed) continue;
-								reportError(`ttm: ${row.landing.repo} #${row.landing.pr}`, error, ctx);
+								reportError(`ttm: ${nameOf(row.landing)}`, error, ctx);
 							}
 						}
 					}),

@@ -63,7 +63,7 @@ beforeEach(async () => {
 		const pi = await things.pi({}, ctx);
 		home = (await makeWorkspace(things, Project, { workspace: pi, name: "Home", input, by }, ctx)).workspace;
 		const settings = { checks: ["test"], sensitive: ["src/**"] };
-		const made = { workspace: home, name: "Desk", input: { repo: "o/r", settings }, by };
+		const made = { workspace: home, name: "Desk", input: { repo: "github.com/o/r", settings }, by };
 		desk = (await makeThing(things, DeskKind, made, ctx)).thing;
 	}, context);
 });

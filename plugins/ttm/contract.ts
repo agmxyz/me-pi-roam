@@ -20,7 +20,13 @@ export type Settings = Static<typeof Settings>;
 const Line = str({ min: 1, max: 300 });
 const SettingsInput = obj({ checks: arr(Line, { max: 50 }), sensitive: arr(Line, { max: 50 }) });
 
-export const Repo = str({ pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max: 200 });
+/** A repo by its forge and path: `github.com/owner/name`, `gitlab.com/group/subgroup/name`. */
+export const REPO = "^(github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|gitlab\\.com(/[A-Za-z0-9_.-]+){2,})$";
+export const Repo = str({ pattern: REPO, max: 300 });
+
+/** A pull request as people of its forge write it. */
+export const nameOf = ({ repo, pr }: { readonly repo: string; readonly pr: number }) =>
+	`${repo.slice(repo.indexOf("/") + 1)} ${repo.startsWith("gitlab.com/") ? "!" : "#"}${pr}`;
 export const PullNumber = int({ min: 1 });
 export const Commit = str({ pattern: "^[0-9a-f]{40}$" });
 
@@ -80,15 +86,6 @@ export const MergeApproval = ttmPlugin.request("merge", {
 	answer: obj({ approve: bool() }),
 	answeredBy: { atLeast: admin },
 	title: messages.message("requestTitle"),
-	describe: ({ repo, pr, title, url, base, head, passed, missing, review, sensitive }) =>
-		[
-			`${repo} #${pr}: ${title}`,
-			url,
-			`Merge ${head.slice(0, 12)} into ${base}`,
-			`Passed: ${passed.join(", ") || "none"}`,
-			...(missing.length === 0 ? [] : [`WARNING, did not run: ${missing.join(", ")}`]),
-			`Review: ${review}`,
-			...(sensitive.length === 0 ? [] : [`WARNING, sensitive files changed: ${sensitive.join(", ")}`]),
-		].join("\n"),
+	describe: ({ repo, pr, title }) => `Merge ${nameOf({ repo, pr })}: ${title}`,
 	waiting: "Waiting for a person to approve the merge",
 });
